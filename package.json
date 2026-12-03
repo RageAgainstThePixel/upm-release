@@ -33,9 +33,6 @@
     "shx": "^0.4.0",
     "typescript": "^7.0.2"
   },
-  "overrides": {
-    "minimatch": "^11.0.10"
-  },
   "scripts": {
     "build": "npm run clean && npm run bundle",
     "bundle": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=cjs --outfile=dist/index.js --sourcemap --log-level=warning",
