@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as core from '@actions/core';
 import * as github from '@actions/github';
+import { create } from './glob';
 import {
     exec
 } from '@actions/exec';
@@ -14,15 +15,6 @@ import {
     materializeLfsFiles
 } from './git-lfs';
 
-async function globPaths(pattern: string): Promise<string[]> {
-    const results: string[] = [];
-
-    for await (const match of fs.promises.glob(pattern.split('\\').join('/'), { cwd: process.cwd() })) {
-        results.push(path.resolve(process.cwd(), match));
-    }
-
-    return results;
-}
 const main = async () => {
     try {
         const githubToken = (core.getInput('github-token', { required: false }) || process.env.GITHUB_TOKEN || '').trim();
@@ -90,7 +82,7 @@ const main = async () => {
         let packageVersion = '';
         let packageJsonPath = core.getInput('package-json', { required: false }) || `**/Packages/**/package.json`;
 
-        const packageJsonFiles = await globPaths(packageJsonPath);
+        const packageJsonFiles = await (await create(packageJsonPath)).glob();
 
         if (packageJsonFiles.length === 0) {
             throw new Error('No package.json file found in the working directory or its subdirectories');
@@ -306,7 +298,7 @@ const main = async () => {
         // quoted, exec parses the tool path as a command line
         await exec(`"${upmCliPath}"`, packArgs);
 
-        const tgzFiles = await globPaths(path.join(packDestination, '*.tgz'));
+        const tgzFiles = await (await create(path.join(packDestination, '*.tgz'))).glob();
 
         if (tgzFiles.length === 0) {
             throw new Error('Signed .tgz file not found in the output directory');
