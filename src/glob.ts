@@ -1,4 +1,4 @@
-import { escape, glob, hasMagic } from 'glob';
+import { escape, glob, hasMagic, unescape } from 'glob';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -71,19 +71,48 @@ function expandHome(pattern: string): string {
 
 async function expand(pattern: string, implicitDescendants: boolean, follow: boolean): Promise<string[]> {
     // @actions/glob matches braces and extglob characters literally, and ignores case only on Windows
-    const globOptions = { absolute: true, dot: true, follow, nobrace: true, noext: true, nocase: windows, windowsPathsNoEscape: windows };
+    const globOptions = {
+        absolute: true, dot: true, follow, nobrace: true, noext: true, nocase: windows, windowsPathsNoEscape: windows,
+        // following links, the search doesn't descend into a link back to one of its own parents, as in @actions/glob
+        ignore: follow ? cycleGuard() : undefined
+    };
     const searchPatterns = implicitDescendants ? [pattern, `${pattern}/**`] : [pattern];
     const matches = (await glob(searchPatterns, globOptions)).map(file => path.resolve(file));
+    if (follow) { return matches; }
+    // without following links, nothing under a symlinked directory matches, though the link itself still can
     const root = literalRoot(pattern);
     const results: string[] = [];
-    const realpaths = new Map<string, string | null>();
     for (const file of matches) {
-        // following links, a path through a link back to one of its own parents is a cycle, as in @actions/glob;
-        // without following, nothing under a symlinked directory matches, though the link itself still can
-        const skip = follow ? await throughCycle(root, file, realpaths) : await underSymlink(root, file);
-        if (!skip) { results.push(file); }
+        if (!(await underSymlink(root, file))) { results.push(file); }
     }
     return results;
+}
+
+interface WalkedPath {
+    parent?: WalkedPath;
+    realpathSync(): { fullpath(): string } | undefined;
+}
+
+function cycleGuard() {
+    const realpaths = new Map<WalkedPath, string | null>();
+    const realpath = (walked: WalkedPath) => {
+        if (!realpaths.has(walked)) {
+            const real = walked.realpathSync()?.fullpath() ?? null;
+            realpaths.set(walked, real && windows ? real.toLowerCase() : real);
+        }
+        return realpaths.get(walked);
+    };
+    return {
+        ignored: () => false,
+        childrenIgnored: (walked: WalkedPath) => {
+            const own = realpath(walked);
+            if (!own) { return false; }
+            for (let parent = walked.parent; parent; parent = parent.parent) {
+                if (realpath(parent) === own) { return true; }
+            }
+            return false;
+        }
+    };
 }
 
 /** the directories from the search root down to the parent of a match, or none when the match is outside the root */
@@ -97,21 +126,6 @@ function parentChain(root: string, file: string): string[] {
     return chain;
 }
 
-async function throughCycle(root: string, file: string, realpaths: Map<string, string | null>): Promise<boolean> {
-    const seen = new Set<string>();
-    for (const directory of parentChain(root, file)) {
-        if (!realpaths.has(directory)) {
-            const real = await fs.promises.realpath(directory).catch(() => null);
-            realpaths.set(directory, real && windows ? real.toLowerCase() : real);
-        }
-        const real = realpaths.get(directory);
-        if (!real) { return false; }
-        if (seen.has(real)) { return true; }
-        seen.add(real);
-    }
-    return false;
-}
-
 /** the leading part of a pattern without wildcards, where the search starts */
 function literalRoot(pattern: string): string {
     const segments = pattern.split(windows ? /[\\/]/ : /\//);
@@ -120,7 +134,7 @@ function literalRoot(pattern: string): string {
         if (hasMagic(segment, { nobrace: true, noext: true, windowsPathsNoEscape: windows })) { break; }
         literal.push(segment);
     }
-    return path.resolve(literal.join('/') || '.');
+    return path.resolve(unescape(literal.join('/') || '.', { windowsPathsNoEscape: windows }));
 }
 
 async function underSymlink(root: string, file: string): Promise<boolean> {

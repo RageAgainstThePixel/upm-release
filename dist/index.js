@@ -31245,19 +31245,55 @@ function expandHome(pattern) {
   return W(os7.homedir(), { windowsPathsNoEscape: windows }) + pattern.substring(1);
 }
 async function expand2(pattern, implicitDescendants, follow) {
-  const globOptions = { absolute: true, dot: true, follow, nobrace: true, noext: true, nocase: windows, windowsPathsNoEscape: windows };
+  const globOptions = {
+    absolute: true,
+    dot: true,
+    follow,
+    nobrace: true,
+    noext: true,
+    nocase: windows,
+    windowsPathsNoEscape: windows,
+    // following links, the search doesn't descend into a link back to one of its own parents, as in @actions/glob
+    ignore: follow ? cycleGuard() : void 0
+  };
   const searchPatterns = implicitDescendants ? [pattern, `${pattern}/**`] : [pattern];
   const matches = (await Ue(searchPatterns, globOptions)).map((file) => path5.resolve(file));
+  if (follow) {
+    return matches;
+  }
   const root = literalRoot(pattern);
   const results = [];
-  const realpaths = /* @__PURE__ */ new Map();
   for (const file of matches) {
-    const skip = follow ? await throughCycle(root, file, realpaths) : await underSymlink(root, file);
-    if (!skip) {
+    if (!await underSymlink(root, file)) {
       results.push(file);
     }
   }
   return results;
+}
+function cycleGuard() {
+  const realpaths = /* @__PURE__ */ new Map();
+  const realpath = (walked) => {
+    if (!realpaths.has(walked)) {
+      const real = walked.realpathSync()?.fullpath() ?? null;
+      realpaths.set(walked, real && windows ? real.toLowerCase() : real);
+    }
+    return realpaths.get(walked);
+  };
+  return {
+    ignored: () => false,
+    childrenIgnored: (walked) => {
+      const own = realpath(walked);
+      if (!own) {
+        return false;
+      }
+      for (let parent = walked.parent; parent; parent = parent.parent) {
+        if (realpath(parent) === own) {
+          return true;
+        }
+      }
+      return false;
+    }
+  };
 }
 function parentChain(root, file) {
   const relative5 = path5.relative(root, file);
@@ -31270,24 +31306,6 @@ function parentChain(root, file) {
   }
   return chain;
 }
-async function throughCycle(root, file, realpaths) {
-  const seen = /* @__PURE__ */ new Set();
-  for (const directory of parentChain(root, file)) {
-    if (!realpaths.has(directory)) {
-      const real2 = await fs4.promises.realpath(directory).catch(() => null);
-      realpaths.set(directory, real2 && windows ? real2.toLowerCase() : real2);
-    }
-    const real = realpaths.get(directory);
-    if (!real) {
-      return false;
-    }
-    if (seen.has(real)) {
-      return true;
-    }
-    seen.add(real);
-  }
-  return false;
-}
 function literalRoot(pattern) {
   const segments = pattern.split(windows ? /[\\/]/ : /\//);
   const literal = [];
@@ -31297,7 +31315,7 @@ function literalRoot(pattern) {
     }
     literal.push(segment);
   }
-  return path5.resolve(literal.join("/") || ".");
+  return path5.resolve(G(literal.join("/") || ".", { windowsPathsNoEscape: windows }));
 }
 async function underSymlink(root, file) {
   for (const directory of parentChain(root, file)) {
