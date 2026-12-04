@@ -1,6 +1,6 @@
 {
   "name": "upm-release",
-  "version": "3.0.1",
+  "version": "3.0.2",
   "description": "A GitHub action to sign and release a Unity UPM package.",
   "author": "RageAgainstThePixel",
   "license": "MIT",
@@ -21,9 +21,9 @@
     "@actions/core": "^3.0.1",
     "@actions/exec": "^3.0.0",
     "@actions/github": "^9.1.1",
-    "@actions/glob": "^0.7.0",
     "@actions/http-client": "^4.0.1",
     "@actions/tool-cache": "^4.0.0",
+    "glob": "^15.0.0",
     "semver": "^7.8.5"
   },
   "devDependencies": {
@@ -31,11 +31,12 @@
     "@types/semver": "^7.8.0",
     "esbuild": "^0.28.2",
     "shx": "^0.4.0",
-    "typescript": "^6.0.3"
+    "typescript": "^7.0.2"
   },
   "scripts": {
     "build": "npm run clean && npm run bundle",
-    "bundle": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=cjs --outfile=dist/index.js --sourcemap --log-level=warning",
-    "clean": "npm install && shx rm -rf dist/ out/ node_modules/ && npm ci"
+    "bundle": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=cjs --outfile=dist/index.js --sourcemap --metafile=dist/meta.json --log-level=warning && node scripts/licenses.cjs",
+    "clean": "npm install && shx rm -rf dist/ out/ node_modules/ && npm ci",
+    "typecheck": "tsc --noEmit"
   }
 }

@@ -2,7 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as core from '@actions/core';
 import * as github from '@actions/github';
-import * as glob from '@actions/glob';
+import { create } from './glob';
 import {
     exec
 } from '@actions/exec';
@@ -82,8 +82,7 @@ const main = async () => {
         let packageVersion = '';
         let packageJsonPath = core.getInput('package-json', { required: false }) || `**/Packages/**/package.json`;
 
-        const globber = await glob.create(packageJsonPath);
-        const packageJsonFiles = await globber.glob();
+        const packageJsonFiles = await (await create(packageJsonPath)).glob();
 
         if (packageJsonFiles.length === 0) {
             throw new Error('No package.json file found in the working directory or its subdirectories');
@@ -299,8 +298,7 @@ const main = async () => {
         // quoted, exec parses the tool path as a command line
         await exec(`"${upmCliPath}"`, packArgs);
 
-        const tgzGlobber = await glob.create(path.join(packDestination, '*.tgz'));
-        const tgzFiles = await tgzGlobber.glob();
+        const tgzFiles = await (await create(path.join(packDestination, '*.tgz'))).glob();
 
         if (tgzFiles.length === 0) {
             throw new Error('Signed .tgz file not found in the output directory');
