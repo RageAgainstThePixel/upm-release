@@ -1,5 +1,6 @@
-import { glob, hasMagic } from 'glob';
+import { escape, glob, hasMagic } from 'glob';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 export interface GlobOptions {
@@ -36,7 +37,7 @@ async function match(patterns: string, options: GlobOptions): Promise<string[]> 
     // later patterns win, so an exclude can be undone by a later include
     for (const line of lines) {
         const exclude = line.startsWith('!');
-        const pattern = exclude ? line.substring(1).trim() : line;
+        const pattern = expandHome(exclude ? line.substring(1).trim() : line);
         for (const file of await expand(pattern, implicitDescendants, follow)) {
             if (exclude) {
                 found.delete(file);
@@ -47,21 +48,28 @@ async function match(patterns: string, options: GlobOptions): Promise<string[]> 
     }
     const results: string[] = [];
     for (const file of found) {
-        if (!matchDirectories) {
-            try {
-                const stats = follow ? await fs.promises.stat(file) : await fs.promises.lstat(file);
-                if (stats.isDirectory()) { continue; }
-            } catch {
-                continue;
-            }
+        // following links, a broken link is left out, as in @actions/glob
+        let stats: fs.Stats;
+        try {
+            stats = follow ? await fs.promises.stat(file) : await fs.promises.lstat(file);
+        } catch {
+            continue;
         }
+        if (!matchDirectories && stats.isDirectory()) { continue; }
         results.push(file);
     }
     return results.sort();
 }
 
+/** a leading `~` is the home directory, as in @actions/glob */
+function expandHome(pattern: string): string {
+    if (pattern !== '~' && !pattern.startsWith('~/') && !(windows && pattern.startsWith('~\\'))) { return pattern; }
+    return escape(os.homedir(), { windowsPathsNoEscape: windows }) + pattern.substring(1);
+}
+
 async function expand(pattern: string, implicitDescendants: boolean, follow: boolean): Promise<string[]> {
-    const globOptions = { absolute: true, dot: true, follow, windowsPathsNoEscape: windows };
+    // @actions/glob matches braces and extglob characters literally, and ignores case only on Windows
+    const globOptions = { absolute: true, dot: true, follow, nobrace: true, noext: true, nocase: windows, windowsPathsNoEscape: windows };
     const searchPatterns = implicitDescendants ? [pattern, `${pattern}/**`] : [pattern];
     const matches = (await glob(searchPatterns, globOptions)).map(file => path.resolve(file));
     if (follow) { return matches; }
@@ -79,7 +87,7 @@ function literalRoot(pattern: string): string {
     const segments = pattern.split(windows ? /[\\/]/ : /\//);
     const literal: string[] = [];
     for (const segment of segments) {
-        if (hasMagic(segment, { windowsPathsNoEscape: windows })) { break; }
+        if (hasMagic(segment, { nobrace: true, noext: true, windowsPathsNoEscape: windows })) { break; }
         literal.push(segment);
     }
     return path.resolve(literal.join('/') || '.');

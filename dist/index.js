@@ -31196,6 +31196,7 @@ Ue.glob = Ue;
 
 // src/glob.ts
 var fs4 = __toESM(require("fs"));
+var os7 = __toESM(require("os"));
 var path5 = __toESM(require("path"));
 async function create(patterns, options = {}) {
   return { glob: () => match(patterns, options) };
@@ -31212,7 +31213,7 @@ async function match(patterns, options) {
   const found = /* @__PURE__ */ new Set();
   for (const line of lines) {
     const exclude = line.startsWith("!");
-    const pattern = exclude ? line.substring(1).trim() : line;
+    const pattern = expandHome(exclude ? line.substring(1).trim() : line);
     for (const file of await expand2(pattern, implicitDescendants, follow)) {
       if (exclude) {
         found.delete(file);
@@ -31223,22 +31224,27 @@ async function match(patterns, options) {
   }
   const results = [];
   for (const file of found) {
-    if (!matchDirectories) {
-      try {
-        const stats = follow ? await fs4.promises.stat(file) : await fs4.promises.lstat(file);
-        if (stats.isDirectory()) {
-          continue;
-        }
-      } catch {
-        continue;
-      }
+    let stats;
+    try {
+      stats = follow ? await fs4.promises.stat(file) : await fs4.promises.lstat(file);
+    } catch {
+      continue;
+    }
+    if (!matchDirectories && stats.isDirectory()) {
+      continue;
     }
     results.push(file);
   }
   return results.sort();
 }
+function expandHome(pattern) {
+  if (pattern !== "~" && !pattern.startsWith("~/") && !(windows && pattern.startsWith("~\\"))) {
+    return pattern;
+  }
+  return W(os7.homedir(), { windowsPathsNoEscape: windows }) + pattern.substring(1);
+}
 async function expand2(pattern, implicitDescendants, follow) {
-  const globOptions = { absolute: true, dot: true, follow, windowsPathsNoEscape: windows };
+  const globOptions = { absolute: true, dot: true, follow, nobrace: true, noext: true, nocase: windows, windowsPathsNoEscape: windows };
   const searchPatterns = implicitDescendants ? [pattern, `${pattern}/**`] : [pattern];
   const matches = (await Ue(searchPatterns, globOptions)).map((file) => path5.resolve(file));
   if (follow) {
@@ -31257,7 +31263,7 @@ function literalRoot(pattern) {
   const segments = pattern.split(windows ? /[\\/]/ : /\//);
   const literal = [];
   for (const segment of segments) {
-    if (ee(segment, { windowsPathsNoEscape: windows })) {
+    if (ee(segment, { nobrace: true, noext: true, windowsPathsNoEscape: windows })) {
       break;
     }
     literal.push(segment);
@@ -31287,7 +31293,7 @@ async function underSymlink(root, file) {
 // src/upm-cli.ts
 var crypto3 = __toESM(require("crypto"));
 var fs6 = __toESM(require("fs"));
-var os8 = __toESM(require("os"));
+var os9 = __toESM(require("os"));
 var path7 = __toESM(require("path"));
 
 // node_modules/@actions/tool-cache/lib/tool-cache.js
@@ -31298,7 +31304,7 @@ var fs5 = __toESM(require("fs"), 1);
 var semver = __toESM(require_semver2(), 1);
 
 // node_modules/@actions/tool-cache/lib/tool-cache.js
-var os7 = __toESM(require("os"), 1);
+var os8 = __toESM(require("os"), 1);
 var path6 = __toESM(require("path"), 1);
 var semver2 = __toESM(require_semver2(), 1);
 var stream = __toESM(require("stream"), 1);
@@ -31551,7 +31557,7 @@ function extractZipNix(file, dest) {
 function cacheDir(sourceDir, tool, version, arch3) {
   return __awaiter9(this, void 0, void 0, function* () {
     version = semver2.clean(version) || version;
-    arch3 = arch3 || os7.arch();
+    arch3 = arch3 || os8.arch();
     debug(`Caching tool ${tool} ${version} ${arch3}`);
     debug(`source dir: ${sourceDir}`);
     if (!fs5.statSync(sourceDir).isDirectory()) {
@@ -31573,7 +31579,7 @@ function find(toolName, versionSpec, arch3) {
   if (!versionSpec) {
     throw new Error("versionSpec parameter is required");
   }
-  arch3 = arch3 || os7.arch();
+  arch3 = arch3 || os8.arch();
   if (!isExplicitVersion(versionSpec)) {
     const localVersions = findAllVersions(toolName, arch3);
     const match2 = evaluateVersions(localVersions, versionSpec);
@@ -31595,7 +31601,7 @@ function find(toolName, versionSpec, arch3) {
 }
 function findAllVersions(toolName, arch3) {
   const versions = [];
-  arch3 = arch3 || os7.arch();
+  arch3 = arch3 || os8.arch();
   const toolPath = path6.join(_getCacheDirectory(), toolName);
   if (fs5.existsSync(toolPath)) {
     const children = fs5.readdirSync(toolPath);
@@ -31774,7 +31780,7 @@ async function download(releaseTag) {
   const zipName = `upm-${platform2}.zip`;
   const releaseUrl = `${getCdnBaseUrl()}/releases/${releaseTag}`;
   info(`Downloading UPM CLI ${releaseTag} (${platform2})...`);
-  const zipDest = path7.join(process.env.RUNNER_TEMP || os8.tmpdir(), `${crypto3.randomUUID()}.zip`);
+  const zipDest = path7.join(process.env.RUNNER_TEMP || os9.tmpdir(), `${crypto3.randomUUID()}.zip`);
   const zipPath = await downloadTool(`${releaseUrl}/${zipName}`, zipDest);
   try {
     const expected = (await getText(`${releaseUrl}/${zipName}.sha256`)).trim().split(/\s+/)[0]?.toLowerCase();
