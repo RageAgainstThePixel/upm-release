@@ -33,21 +33,23 @@ async function match(patterns: string, options: GlobOptions): Promise<string[]> 
     const matchDirectories = options.matchDirectories ?? true;
     const implicitDescendants = options.implicitDescendants ?? true;
     const follow = options.followSymbolicLinks ?? true;
-    const found = new Set<string>();
+    // keyed case-insensitively on Windows, so an exclude removes a match whatever its casing
+    const found = new Map<string, string>();
     // later patterns win, so an exclude can be undone by a later include
     for (const line of lines) {
         const exclude = line.startsWith('!');
         const pattern = expandHome(exclude ? line.substring(1).trim() : line);
         for (const file of await expand(pattern, implicitDescendants, follow)) {
+            const key = windows ? file.toLowerCase() : file;
             if (exclude) {
-                found.delete(file);
-            } else {
-                found.add(file);
+                found.delete(key);
+            } else if (!found.has(key)) {
+                found.set(key, file);
             }
         }
     }
     const results: string[] = [];
-    for (const file of found) {
+    for (const file of found.values()) {
         // following links, a broken link is left out, as in @actions/glob
         let stats: fs.Stats;
         try {
@@ -72,14 +74,42 @@ async function expand(pattern: string, implicitDescendants: boolean, follow: boo
     const globOptions = { absolute: true, dot: true, follow, nobrace: true, noext: true, nocase: windows, windowsPathsNoEscape: windows };
     const searchPatterns = implicitDescendants ? [pattern, `${pattern}/**`] : [pattern];
     const matches = (await glob(searchPatterns, globOptions)).map(file => path.resolve(file));
-    if (follow) { return matches; }
-    // without following links, nothing under a symlinked directory matches; the link itself still can
     const root = literalRoot(pattern);
     const results: string[] = [];
+    const realpaths = new Map<string, string | null>();
     for (const file of matches) {
-        if (!(await underSymlink(root, file))) { results.push(file); }
+        // following links, a path through a link back to one of its own parents is a cycle, as in @actions/glob;
+        // without following, nothing under a symlinked directory matches, though the link itself still can
+        const skip = follow ? await throughCycle(root, file, realpaths) : await underSymlink(root, file);
+        if (!skip) { results.push(file); }
     }
     return results;
+}
+
+/** the directories from the search root down to the parent of a match, or none when the match is outside the root */
+function parentChain(root: string, file: string): string[] {
+    const relative = path.relative(root, file);
+    if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) { return []; }
+    const chain = [root];
+    for (const segment of relative.split(path.sep).slice(0, -1)) {
+        chain.push(path.join(chain[chain.length - 1], segment));
+    }
+    return chain;
+}
+
+async function throughCycle(root: string, file: string, realpaths: Map<string, string | null>): Promise<boolean> {
+    const seen = new Set<string>();
+    for (const directory of parentChain(root, file)) {
+        if (!realpaths.has(directory)) {
+            const real = await fs.promises.realpath(directory).catch(() => null);
+            realpaths.set(directory, real && windows ? real.toLowerCase() : real);
+        }
+        const real = realpaths.get(directory);
+        if (!real) { return false; }
+        if (seen.has(real)) { return true; }
+        seen.add(real);
+    }
+    return false;
 }
 
 /** the leading part of a pattern without wildcards, where the search starts */
@@ -94,14 +124,9 @@ function literalRoot(pattern: string): string {
 }
 
 async function underSymlink(root: string, file: string): Promise<boolean> {
-    const relative = path.relative(root, file);
-    if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) { return false; }
-    let current = root;
-    const parents = relative.split(path.sep).slice(0, -1);
-    for (const segment of ['', ...parents]) {
-        current = segment ? path.join(current, segment) : current;
+    for (const directory of parentChain(root, file)) {
         try {
-            if ((await fs.promises.lstat(current)).isSymbolicLink()) { return true; }
+            if ((await fs.promises.lstat(directory)).isSymbolicLink()) { return true; }
         } catch {
             return true;
         }
